@@ -1,7 +1,6 @@
 import Foundation
 import AVFoundation
 import AVFAudio
-import CoreLocation
 import Capacitor
 
 /**
@@ -15,7 +14,6 @@ public class CapacitorVoiceRecorder: CAPPlugin, CAPBridgedPlugin {
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "requestPermission", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "canRecord", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "requestPermission", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "startRecording", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "stopRecording", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "pauseRecording", returnType: CAPPluginReturnPromise),
@@ -117,7 +115,7 @@ public class CapacitorVoiceRecorder: CAPPlugin, CAPBridgedPlugin {
         #endif
 
         
-        let isGranted = self._requestPermission()
+        let isGranted = self._requestPermission(call.getBool("showQuickLink") ?? true)
         
         if isGranted {
             call.resolve([
@@ -150,15 +148,8 @@ public class CapacitorVoiceRecorder: CAPPlugin, CAPBridgedPlugin {
                 ])
             }
             try recorder.startRecording()
-        } catch let error as NSError {
-            print(error)
-            
-            if error.code == 1 {
-                call.reject("MICROPHONE_IN_USE")
-                return
-            }
-            
-            call.reject("UNKNOWN_ERROR")
+        } catch {
+            reject(call, error)
             return
         }
         
@@ -173,13 +164,8 @@ public class CapacitorVoiceRecorder: CAPPlugin, CAPBridgedPlugin {
                 "msDuration": obj.msDuration,
                 "size": obj.size
             ])
-        } catch let error as NSError {
-            if error.code == 2 {
-                call.reject("NOT_RECORDING")
-                return
-            }
-            
-            call.reject("UNKNOWN_ERROR")
+        } catch {
+            reject(call, error)
         }
     }
     
@@ -187,13 +173,8 @@ public class CapacitorVoiceRecorder: CAPPlugin, CAPBridgedPlugin {
         do {
             try recorder.pauseRecording()
             call.resolve()
-        } catch let error as NSError {
-            if error.code == 2 {
-                call.reject("NOT_RECORDING")
-                return
-            }
-            
-            call.reject("UNKNOWN_ERROR")
+        } catch {
+            reject(call, error)
         }
     }
     
@@ -201,13 +182,8 @@ public class CapacitorVoiceRecorder: CAPPlugin, CAPBridgedPlugin {
         do {
             try recorder.resumeRecording()
             call.resolve()
-        } catch let error as NSError {
-            if error.code == 1 {
-                call.reject("MICROPHONE_IN_USE")
-                return
-            }
-            
-            call.reject("UNKNOWN_ERROR")
+        } catch {
+            reject(call, error)
         }
     }
     
@@ -225,6 +201,17 @@ public class CapacitorVoiceRecorder: CAPPlugin, CAPBridgedPlugin {
     }
     
     
+    
+    private func reject(_ call: CAPPluginCall, _ error: Error) {
+        switch error {
+        case CustomAudioRecorder.RecorderError.alreadyRecording:
+            call.reject("MICROPHONE_IN_USE", nil, error)
+        case CustomAudioRecorder.RecorderError.notRecording:
+            call.reject("NOT_RECORDING", nil, error)
+        default:
+            call.reject("UNKNOWN_ERROR", nil, error)
+        }
+    }
     
     private func _showDeniedMicrophoneDialog() {
         DispatchQueue.main.sync {

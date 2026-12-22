@@ -276,12 +276,6 @@ class Translations {
 
     
     func getTranslation (_ translation: String = "en") -> [String: String] {
-        var translation = _translations[translation]!
-        
-        if translation.count == 0 {
-            translation = _translations["en"]!
-        }
-        
-        return translation
+        return _translations[translation] ?? _translations["en"]!
     }
 }

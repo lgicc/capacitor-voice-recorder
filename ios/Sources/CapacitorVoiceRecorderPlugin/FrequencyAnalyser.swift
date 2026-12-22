@@ -23,10 +23,12 @@ class FrequencyAnalyzer {
     }
 
     func process(buffer: AVAudioPCMBuffer) -> [UInt8] {
-        let frameCount = Int(buffer.frameLength)
-        guard frameCount == fftSize,
-              let channelData = buffer.floatChannelData?.pointee else {
-            fatalError("Frame size does not match or channel data is unavailable.")
+        // The size asked for is only a wish: iOS may deliver fewer or more frames
+        var channelData = [Float](repeating: 0.0, count: fftSize)
+        if let samples = buffer.floatChannelData?.pointee {
+            for i in 0..<min(Int(buffer.frameLength), fftSize) {
+                channelData[i] = samples[i]
+            }
         }
 
         var mean: Float = 0.0

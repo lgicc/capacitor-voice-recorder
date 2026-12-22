@@ -19,7 +19,6 @@ class CustomAudioRecorder {
     init(callback: @escaping (String) -> Void = { _ in }) {
         self.callback = callback
         self.analyzer = FrequencyAnalyzer(fftSize)
-        configureAudioSession()
     }
     
     private func configureAudioSession() {
@@ -38,7 +37,11 @@ class CustomAudioRecorder {
     func startRecording() throws {
         guard !isRecording else { throw RecorderError.alreadyRecording }
         
+        // Only now, since it takes the audio away from other apps
+        configureAudioSession()
         let audioFormat = engine.inputNode.inputFormat(forBus: 0)
+        // Without an input installTap raises an exception that Swift cannot catch
+        guard audioFormat.sampleRate > 0, audioFormat.channelCount > 0 else { throw RecorderError.audioEngineFailure }
         
         let file = try self.setupAudioFile(inputFormat: audioFormat)
         
@@ -82,14 +85,15 @@ class CustomAudioRecorder {
     }
     
     func pauseRecording() throws {
-        guard isRecording, !isPaused else { throw RecorderError.invalidState }
+        guard isRecording, !isPaused else { throw RecorderError.notRecording }
         
         engine.pause()
         isPaused = true
     }
     
     func resumeRecording() throws {
-        guard isRecording, isPaused else { throw RecorderError.invalidState }
+        guard isRecording else { throw RecorderError.notRecording }
+        guard isPaused else { throw RecorderError.alreadyRecording }
         
         try engine.start()
         isPaused = false
@@ -103,6 +107,7 @@ class CustomAudioRecorder {
         isRecording = false
         isPaused = false
         
+        defer { try? FileManager.default.removeItem(at: fileURL) }
         let data = try Data(contentsOf: fileURL)
         let duration = Date().timeIntervalSince(recordingStartTime ?? Date())
         
