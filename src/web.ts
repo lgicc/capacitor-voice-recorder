@@ -13,6 +13,7 @@ export class CapacitorVoiceRecorderWeb extends WebPlugin implements CapacitorVoi
   private _chunks: any[] = [];
   private _startedRecordingAt?: Date;
   private _encoder: any;
+  private _audioContext?: AudioContext;
 
   constructor() {
     super();
@@ -23,16 +24,16 @@ export class CapacitorVoiceRecorderWeb extends WebPlugin implements CapacitorVoi
       return Promise.reject(RecordingError.DEVICE_NOT_SUPPORTED);
     }
 
-    return navigator.permissions.query({ name: 'microphone' as any }).then((result) => {
-      if (result.state === 'granted') {
-        return { status: 'GRANTED' };
-      } else {
-        return { status: 'NOT_GRANTED' };
-      }
-    });
+    try {
+      const { state } = await navigator.permissions.query({ name: 'microphone' as any });
+      return { status: state === 'granted' ? 'GRANTED' : 'NOT_GRANTED' };
+    } catch {
+      // Some browsers know no permission of this name, only asking for the microphone tells
+      return { status: 'NOT_GRANTED' };
+    }
   }
 
-  public async requestPermission(): Promise<{ isGranted: true }> {
+  public async requestPermission(): Promise<{ isGranted: boolean }> {
     if (!navigator.mediaDevices?.getUserMedia) {
       return Promise.reject(RecordingError.DEVICE_NOT_SUPPORTED);
     }
@@ -43,14 +44,9 @@ export class CapacitorVoiceRecorderWeb extends WebPlugin implements CapacitorVoi
       return { isGranted: true };
     }
 
-    try {
-      return navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
-        stream.getTracks().forEach((track) => track.stop());
-        return { isGranted: true };
-      });
-    } catch (error) {
-      return Promise.reject(RecordingError.MISSING_MICROPHONE_PERMISSION);
-    }
+    const stream = await this._openMicrophone();
+    stream.getTracks().forEach((track) => track.stop());
+    return { isGranted: true };
   }
 
   public async startRecording(): Promise<void> {
@@ -58,22 +54,22 @@ export class CapacitorVoiceRecorderWeb extends WebPlugin implements CapacitorVoi
       return Promise.reject(RecordingError.MICROPHONE_IN_USE);
     }
 
-    const hasPermission = await this.canRecord();
-
-    if (hasPermission.status !== 'GRANTED') {
-      return Promise.reject(RecordingError.MISSING_MICROPHONE_PERMISSION);
+    if (!navigator.mediaDevices?.getUserMedia) {
+      return Promise.reject(RecordingError.DEVICE_NOT_SUPPORTED);
     }
 
+    // Asks for the permission as the other platforms do; Safari reports it as not granted until then
+    this._mediaStream = await this._openMicrophone();
     this._encoder = await connect();
     await register(this._encoder);
 
-    this._mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
     this._mediaRecorder = new MediaRecorder(this._mediaStream, { mimeType: 'audio/wav' });
 
     this._mediaRecorder.onstart = () => {
       this._startedRecordingAt = new Date();
     };
     const audioContext = new AudioContext();
+    this._audioContext = audioContext;
     const analyser = audioContext.createAnalyser();
     analyser.fftSize = 8192;
     analyser.minDecibels = -90;
@@ -182,7 +178,26 @@ export class CapacitorVoiceRecorderWeb extends WebPlugin implements CapacitorVoi
     }
   }
 
+  private async _openMicrophone(): Promise<MediaStream> {
+    try {
+      return await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (error) {
+      switch ((error as DOMException).name) {
+        case 'NotFoundError':
+          throw RecordingError.DEVICE_NOT_SUPPORTED;
+        case 'NotReadableError':
+          throw RecordingError.MICROPHONE_IN_USE;
+        default:
+          throw RecordingError.MISSING_MICROPHONE_PERMISSION;
+      }
+    }
+  }
+
   private _prepareInstanceForNextOperation(): void {
+    // Browsers allow only a few of them at a time
+    void this._audioContext?.close();
+    this._audioContext = undefined;
+
     if (this._mediaRecorder != null && this._mediaRecorder.state !== 'inactive') {
       try {
         this._mediaRecorder.stop();

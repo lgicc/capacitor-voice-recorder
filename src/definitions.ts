@@ -20,7 +20,8 @@ export enum RecordingError {
 
 export interface CapacitorVoiceRecorderPlugin {
   canRecord(): Promise<{ status: CanRecordStatus }>;
-  requestPermission(): Promise<{ isGranted: true }>;
+  /** `showQuickLink`: whether to offer the way to the settings when the permission is denied */
+  requestPermission(options?: { showQuickLink?: boolean }): Promise<{ isGranted: boolean }>;
   startRecording(): Promise<void>;
   stopRecording(): Promise<RecordingData>;
   pauseRecording(): Promise<void>;
