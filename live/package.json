@@ -1,0 +1,6 @@
+{
+  "main": "../dist/live.cjs.js",
+  "module": "../dist/esm/live/index.js",
+  "types": "../dist/esm/live/index.d.ts",
+  "sideEffects": false
+}

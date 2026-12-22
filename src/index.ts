@@ -1,10 +1,6 @@
-import { registerPlugin } from '@capacitor/core';
+import { pluginWith } from './plugin';
 
-import type { CapacitorVoiceRecorderPlugin } from './definitions';
-
-const CapacitorVoiceRecorder = registerPlugin<CapacitorVoiceRecorderPlugin>('CapacitorVoiceRecorder', {
-  web: () => import('./web').then((m) => new m.CapacitorVoiceRecorderWeb()),
-});
+const CapacitorVoiceRecorder = pluginWith(() => import('./web').then((m) => new m.CapacitorVoiceRecorderWeb()));
 
 export * from './definitions';
 export { CapacitorVoiceRecorder };

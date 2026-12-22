@@ -55,6 +55,7 @@ You need to add this to your `Info.plist`:
 | [resumeRecording](#resumeRecording)                     | ✅       | ✅   | ✅   |
 | [getCurrentStatus](#getCurrentStatus)                   | ✅       | ✅   | ✅   |
 | [addListener('frequencyData')](#how-to-draw-cool-graph) | ✅       | ✅   | ✅   |
+| [LiveMicrophone](#live-microphone)                      | ✅       | ✅   | ✅   |
 
 ## Overview
 
@@ -237,6 +238,31 @@ Retrieves the current status of the recorder.
 | `NOT_RECORDING` | Not recording.        |
 | `RECORDING`     | Currently recording.  |
 | `PAUSED`        | Recording is paused.  |
+
+## Live microphone
+`LiveMicrophone` gives you the audio while someone speaks, e.g. to stream it to a speech recognition.
+It is the same code on each platform (it runs in the web view) and does not record: for a file use `startRecording`.
+
+```typescript
+import { LiveMicrophone } from '@lgicc/capacitor-voice-recorder/live';
+
+const microphone = new LiveMicrophone({ sampleRate: 16000, frameMs: 100, levelMs: 20 }); // the defaults
+const off = new AbortController();
+
+await microphone.open({
+  frame: (pcm, level) => socket.send(pcm), // ArrayBuffer, 16-bit PCM, one channel
+  level: (level) => drawBar(level),        // dB as in the graph below, every 20 ms
+  lost: () => console.log('taken away, e.g. by a call'),
+}, off.signal);
+
+off.abort(); // turns it off, also while it still starts
+```
+
+- `open` asks for the permission when needed. It fails with the same error codes as `startRecording`, or with an `AbortError` when it was turned off before it heard.
+- `warmUp()` gets the sound ready while the microphone stays off, so the next `open` hears at once. Call it within a click or key press.
+- `isAllowed()` tells whether it starts without asking.
+- `release()` lets go of the sound that is kept ready for the next `open`.
+- With a Content Security Policy allow `blob:` in `script-src` and `worker-src`.
 
 ## How-to draw cool graph
 If you want to draw cool graph you can use the addListener method. About ten times a second you get:
