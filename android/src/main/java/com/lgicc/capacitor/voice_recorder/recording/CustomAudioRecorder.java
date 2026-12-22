@@ -11,8 +11,7 @@ import android.media.MediaRecorder;
 import com.lgicc.capacitor.voice_recorder.error_messages.ErrorMessage;
 
 import java.io.ByteArrayOutputStream;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Function;
+import java.util.function.Consumer;
 
 public class CustomAudioRecorder {
 
@@ -22,9 +21,10 @@ public class CustomAudioRecorder {
     private final int BUFFER_SIZE = 8192;
 
 
-    private final AtomicBoolean isRecording = new AtomicBoolean(false);
-    private final AtomicBoolean isPaused = new AtomicBoolean(false);
+    private volatile CurrentRecordingStatus status = CurrentRecordingStatus.NONE;
     private AudioRecord recorder;
+    private Thread recordingThread;
+    private Consumer<short[]> callback;
     private long startedRecordingAt = 0;
 
     private final ByteArrayOutputStream recording = new ByteArrayOutputStream();
@@ -41,108 +41,117 @@ public class CustomAudioRecorder {
         return this.AUDIO_FORMAT;
     }
 
-    public boolean getIsRecording() {
-        return this.isRecording.get();
-    }
-
-    public boolean getIsPaused() {
-        return this.isPaused.get();
-    }
-
     public CurrentRecordingStatus currentRecordingStatus() {
-        if (isRecording.get()) {
-            return CurrentRecordingStatus.RECORDING;
-        } else {
-            if(this.isPaused.get()) {
-                return CurrentRecordingStatus.PAUSED;
-            }
-
-            return CurrentRecordingStatus.NONE;
-        }
+        return status;
     }
-
 
     @SuppressLint("MissingPermission")
-    public void startRecording(Function<short[], Void> callback) throws Exception {
-        if (isRecording.get()) {
-            throw new Exception(ErrorMessage.MICROPHONE_IN_USE);
+    public synchronized void startRecording(Consumer<short[]> callback) throws Exception {
+        if (status != CurrentRecordingStatus.NONE) {
+            throw new RecorderException(ErrorMessage.MICROPHONE_IN_USE);
         }
 
-        if (recorder == null) {
-            recorder = new AudioRecord.Builder()
-                    .setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
-                    .setAudioFormat(new AudioFormat.Builder()
-                            .setEncoding(AUDIO_FORMAT)
-                            .setSampleRate(SAMPLE_RATE)
-                            .setChannelMask(CHANNEL_CONFIG)
-                            .build())
-                    .setBufferSizeInBytes(BUFFER_SIZE)
-                    .build();
+        this.callback = callback;
+        recording.reset();
+        recorder = new AudioRecord.Builder()
+                .setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
+                .setAudioFormat(new AudioFormat.Builder()
+                        .setEncoding(AUDIO_FORMAT)
+                        .setSampleRate(SAMPLE_RATE)
+                        .setChannelMask(CHANNEL_CONFIG)
+                        .build())
+                .setBufferSizeInBytes(Math.max(BUFFER_SIZE, AudioRecord.getMinBufferSize(SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT)))
+                .build();
+
+        try {
+            record();
+        } catch (Exception exp) {
+            release();
+            throw exp;
         }
-
-        isRecording.set(true);
-
-        Thread recordingThread = new Thread(() -> {
-            byte[] buffer = new byte[BUFFER_SIZE];
-
-            while (isRecording.get()) {
-                int bytesRead = recorder.read(buffer, 0, buffer.length);
-                if (bytesRead > 0) {
-                    recording.write(buffer, 0, bytesRead);
-
-                    short[] shortBuffer = new short[bytesRead / 2];
-
-                    for (int i = 0; i < shortBuffer.length; i++) {
-                        shortBuffer[i] = (short) ((buffer[2 * i] & 0xFF) | (buffer[2 * i + 1] << 8));
-                    }
-
-                    callback.apply(shortBuffer);
-                }
-            }
-        });
-
-        recorder.startRecording();
         startedRecordingAt = System.currentTimeMillis();
+    }
+
+    public synchronized RecordingResult stopRecording() throws Exception {
+        if (status == CurrentRecordingStatus.NONE) {
+            throw new RecorderException(ErrorMessage.NOT_RECORDING);
+        }
+
+        if (status == CurrentRecordingStatus.RECORDING) {
+            pauseRecording();
+        }
+
+        try {
+            long durationMs = System.currentTimeMillis() - startedRecordingAt;
+            byte[] wavData = convertPCMToWAV(recording.toByteArray(), SAMPLE_RATE, 1);
+            return new RecordingResult(wavData, durationMs, recording.size());
+        } finally {
+            release();
+        }
+    }
+
+    public synchronized void pauseRecording() throws Exception {
+        if (status != CurrentRecordingStatus.RECORDING) {
+            throw new RecorderException(ErrorMessage.NOT_RECORDING);
+        }
+
+        status = CurrentRecordingStatus.PAUSED;
+        recorder.stop();
+        // The thread may still write what it has read last
+        recordingThread.join();
+    }
+
+    public synchronized void resumeRecording() throws Exception {
+        if (status == CurrentRecordingStatus.RECORDING) {
+            throw new RecorderException(ErrorMessage.MICROPHONE_IN_USE);
+        }
+        if (status == CurrentRecordingStatus.NONE) {
+            throw new RecorderException(ErrorMessage.NOT_RECORDING);
+        }
+
+        record();
+    }
+
+    private void record() throws Exception {
+        recorder.startRecording();
+        // Android does not throw when another app holds the microphone
+        if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
+            throw new RecorderException(ErrorMessage.MICROPHONE_IN_USE);
+        }
+
+        status = CurrentRecordingStatus.RECORDING;
+        recordingThread = new Thread(this::readWhileRecording);
         recordingThread.start();
     }
 
-    public RecordingResult stopRecording() throws Exception {
-        if (!isRecording.get()) {
-            throw new Exception(ErrorMessage.NOT_RECORDING);
+    private void readWhileRecording() {
+        byte[] buffer = new byte[BUFFER_SIZE];
+
+        while (status == CurrentRecordingStatus.RECORDING) {
+            int bytesRead = recorder.read(buffer, 0, buffer.length);
+            if (bytesRead < 0) {
+                return;
+            }
+            if (bytesRead == 0) {
+                continue;
+            }
+
+            recording.write(buffer, 0, bytesRead);
+
+            short[] shortBuffer = new short[bytesRead / 2];
+
+            for (int i = 0; i < shortBuffer.length; i++) {
+                shortBuffer[i] = (short) ((buffer[2 * i] & 0xFF) | (buffer[2 * i + 1] << 8));
+            }
+
+            callback.accept(shortBuffer);
         }
+    }
 
-        recorder.stop();
-        isRecording.set(false);
-
-        long durationMs = System.currentTimeMillis() - startedRecordingAt;
-        int dataSize = recording.size();
-
-        byte[] wavData = convertPCMToWAV(recording.toByteArray(), SAMPLE_RATE, 1);
-
-        RecordingResult result = new RecordingResult(wavData, durationMs, dataSize);
-
+    private void release() {
+        status = CurrentRecordingStatus.NONE;
         recorder.release();
         recorder = null;
         recording.reset();
-
-        return result;
-    }
-
-    public void pauseRecording() throws Exception {
-        if (!isRecording.get()) {
-            throw new Exception(ErrorMessage.NOT_RECORDING);
-        }
-
-        recorder.stop();
-        isRecording.set(false);
-    }
-
-    public void resumeRecording() throws Exception {
-        if (isRecording.get()) {
-            throw new Exception(ErrorMessage.MICROPHONE_IN_USE);
-        }
-
-        recorder.startRecording();
-        isRecording.set(true);
     }
 }

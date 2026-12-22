@@ -4,17 +4,11 @@ import android.Manifest;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
-import android.content.pm.PackageManager;
 import android.media.AudioManager;
 import android.media.AudioRecord;
 import android.net.Uri;
-import android.os.Handler;
-import android.os.Looper;
 import android.provider.Settings;
 import android.util.Log;
-
-import androidx.core.app.ActivityCompat;
-import androidx.core.content.ContextCompat;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
@@ -27,10 +21,10 @@ import com.getcapacitor.annotation.PermissionCallback;
 import com.lgicc.capacitor.voice_recorder.error_messages.ErrorMessage;
 import com.lgicc.capacitor.voice_recorder.recording.CustomAudioRecorder;
 import com.lgicc.capacitor.voice_recorder.recording.FrequencyAnalyser;
+import com.lgicc.capacitor.voice_recorder.recording.RecorderException;
 import com.lgicc.capacitor.voice_recorder.recording.RecordingResult;
 
 import java.util.Locale;
-import java.util.concurrent.CountDownLatch;
 
 @CapacitorPlugin(
         name = "CapacitorVoiceRecorder",
@@ -56,62 +50,11 @@ public class CapacitorVoiceRecorderPlugin extends Plugin {
 
     @PermissionCallback
     private void requestAudioPermissionCallback(PluginCall call) {
-        // Check if permission was granted after the request
-        if (doesUserGaveAudioRecordingPermission()) {
-            // If permission granted, start recording
-            JSObject obj = new JSObject();
-            obj.put("isGranted", true);
-            call.resolve(obj);
-        } else {
-            // If permission denied, reject with an error message
-            call.reject(ErrorMessage.MISSING_MICROPHONE_PERMISSION);
+        boolean isGranted = getPermissionState(RECORD_AUDIO_ALIAS) == PermissionState.GRANTED;
+        if (!isGranted && Boolean.TRUE.equals(call.getBoolean("showQuickLink", true))) {
+            showDeniedMicrophoneDialog();
         }
-    }
-
-    private boolean requestPermission(boolean showQuickLink) {
-        Context context = getContext();
-
-        // Check if the permission is already granted
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            return true; // Permission is already granted
-        } else if (ActivityCompat.shouldShowRequestPermissionRationale(this.getActivity(), Manifest.permission.RECORD_AUDIO)) {
-            // Permission is denied or restricted, show dialog and return false
-            if (showQuickLink) {
-                showDeniedMicrophoneDialog();
-            }
-            return false;
-        } else {
-            // Permission has not been determined yet, request it
-            final boolean[] permissionGranted = {false};
-
-            // Use CountDownLatch to block until the async result is received
-            final CountDownLatch latch = new CountDownLatch(1);
-
-            // Request the permission
-            ActivityCompat.requestPermissions(this.getActivity(), new String[]{Manifest.permission.RECORD_AUDIO}, 1);
-
-            // Wait for the user response asynchronously (handle in onRequestPermissionsResult)
-            new Handler(Looper.getMainLooper()).post(() -> {
-                latch.countDown(); // Signal the latch to proceed
-            });
-
-            try {
-                latch.await(); // Block the thread until user response is handled
-            } catch (InterruptedException e) {
-                e.printStackTrace();
-            }
-
-            // Check the permission status again after the request
-            if (ContextCompat.checkSelfPermission(getContext(), Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                permissionGranted[0] = true;
-            } else {
-                if (showQuickLink) {
-                    showDeniedMicrophoneDialog();
-                }
-            }
-
-            return permissionGranted[0];
-        }
+        call.resolve(new JSObject().put("isGranted", isGranted));
     }
 
     private void showDeniedMicrophoneDialog() {
@@ -165,11 +108,11 @@ public class CapacitorVoiceRecorderPlugin extends Plugin {
 
     @PluginMethod()
     public void requestPermission(PluginCall call) {
-        Boolean permission = this.requestPermission(true);
-        JSObject obj = new JSObject();
-        obj.put("isGranted", permission);
-        call.resolve(obj);
-        //requestPermissionForAlias(RECORD_AUDIO_ALIAS, call, "recordAudioPermissionCallback");
+        if (getPermissionState(RECORD_AUDIO_ALIAS) == PermissionState.GRANTED) {
+            call.resolve(new JSObject().put("isGranted", true));
+        } else {
+            requestPermissionForAlias(RECORD_AUDIO_ALIAS, call, "requestAudioPermissionCallback");
+        }
     }
 
     @PluginMethod()
@@ -195,7 +138,7 @@ public class CapacitorVoiceRecorderPlugin extends Plugin {
         try {
             Log.d("VoiceRecorder", "Starting recording");
 
-            recorder.startRecording((short[] buffer) -> {
+            recorder.startRecording((buffer) -> {
 
                 //Log.d("VoiceRecorder", Arrays.toString(buffer));
 
@@ -204,13 +147,12 @@ public class CapacitorVoiceRecorderPlugin extends Plugin {
                 JSObject obj = new JSObject();
                 obj.put("base64", Base64Encoder.encodeToBase64(currentFrequencies));
                 notifyListeners("frequencyData", obj);
-                return null;
             });
 
             Log.d("VoiceRecorder", "Recording started");
             call.resolve();
         } catch (Exception exp) {
-            call.reject(ErrorMessage.DEVICE_NOT_SUPPORTED, exp);
+            reject(call, exp, ErrorMessage.DEVICE_NOT_SUPPORTED);
         }
     }
 
@@ -220,7 +162,7 @@ public class CapacitorVoiceRecorderPlugin extends Plugin {
             recorder.pauseRecording();
             call.resolve();
         } catch (Exception exp) {
-            call.reject(ErrorMessage.UNKNOWN_ERROR, exp);
+            reject(call, exp, ErrorMessage.UNKNOWN_ERROR);
         }
     }
 
@@ -228,8 +170,9 @@ public class CapacitorVoiceRecorderPlugin extends Plugin {
     public void resumeRecording(PluginCall call) {
         try {
             recorder.resumeRecording();
+            call.resolve();
         } catch (Exception exp) {
-            call.reject(ErrorMessage.UNKNOWN_ERROR, exp);
+            reject(call, exp, ErrorMessage.UNKNOWN_ERROR);
         }
     }
 
@@ -239,7 +182,7 @@ public class CapacitorVoiceRecorderPlugin extends Plugin {
             RecordingResult recording = recorder.stopRecording();
             call.resolve(recording.toJSObject());
         } catch (Exception exp) {
-            call.reject(ErrorMessage.NOT_RECORDING, exp);
+            reject(call, exp, ErrorMessage.UNKNOWN_ERROR);
         }
     }
 
@@ -247,13 +190,11 @@ public class CapacitorVoiceRecorderPlugin extends Plugin {
     @PluginMethod
     public void getCurrentStatus(PluginCall call) {
         JSObject obj = new JSObject();
-        String status = "NOT_RECORDING";
-
-        if(recorder.getIsRecording()) {
-            status = "RECORDING";
-        } else if(recorder.getIsPaused()) {
-            status = "PAUSED";
-        }
+        String status = switch (recorder.currentRecordingStatus()) {
+            case RECORDING -> "RECORDING";
+            case PAUSED -> "PAUSED";
+            case NONE -> "NOT_RECORDING";
+        };
 
         obj.put("status", status);
         call.resolve(obj);
@@ -265,6 +206,10 @@ public class CapacitorVoiceRecorderPlugin extends Plugin {
         }
 
         return false;
+    }
+
+    private void reject(PluginCall call, Exception exp, String otherwise) {
+        call.reject(exp instanceof RecorderException ? exp.getMessage() : otherwise, exp);
     }
 
     private boolean isMicrophoneOccupied() {
