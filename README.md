@@ -304,7 +304,7 @@ As this plugin focuses on the recording aspect, it does not provide any conversi
 ## Compatibility
 | Plugin Version | Capacitor Version | Branch |
 |----------------|-------------------|--------|
-| 6.*            | 6, 7, 8, 9        | main   |
+| 7.*            | 6, 7, 8, 9        | main   |
 
 ## License
 
