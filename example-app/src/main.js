@@ -1,7 +1,9 @@
 import { CapacitorVoiceRecorder } from '@lgicc/capacitor-voice-recorder';
+import { LiveMicrophone } from '@lgicc/capacitor-voice-recorder/live';
 
 const currentStatusEl = document.getElementById('🪪');
 const canvasEl = document.getElementById('🖼️');
+const liveEl = document.getElementById('📡');
 
 
 const ctx = canvasEl.getContext('2d');
@@ -13,6 +15,7 @@ const waveformOptions = {
 
 let isRecording = true;
 let animFrame = null;
+let listener = null;
 const centerY = canvasEl.height / 2;
 const { barWidth, barSpacing } = waveformOptions;
 const barCount = Math.floor(canvasEl.width / (barWidth + barSpacing)); // Dynamic number of bars
@@ -45,27 +48,52 @@ window.startRecording = async () => {
         isRecording = true;
         draw();
 
-        let threshold = 0;
-
-        CapacitorVoiceRecorder.addListener('frequencyData', ({base64}) => {
-            const data = new Uint8Array(atob(base64).split('').map(c => c.charCodeAt(0)));
-            const sum = data.reduce((sum, value) => sum + value, 0);
-            const avg = sum / data.length;
-            const rms = Math.sqrt(avg);
-
-            let decibleValue = rms * 10;
+        await listener?.remove();
+        listener = await CapacitorVoiceRecorder.addListener('frequencyData', ({level}) => {
+            // From a quiet room to a voice close to the microphone
+            const loudness = Math.min(1, Math.max(0, (level + 50) / 35));
             targetDataset.shift();
-            if(decibleValue > threshold) {
-                targetDataset.push(decibleValue);
-            } else {
-                targetDataset.push(5);
-            }
+            targetDataset.push(defaultHeight + loudness * (canvasEl.height - defaultHeight));
         });
 
         await refreshStatus();
         console.log(res);
     } catch (e) {
         console.error(e)
+    }
+}
+
+const microphone = new LiveMicrophone();
+microphone.isAllowed().then((isAllowed) => {
+    if (isAllowed) {
+        window.addEventListener('pointerdown', () => microphone.warmUp(), { once: true });
+    }
+});
+let live = null;
+
+window.toggleLive = async () => {
+    if (live) {
+        live.abort();
+        live = null;
+        liveEl.textContent = 'off';
+        return;
+    }
+    const current = (live = new AbortController());
+    let bytes = 0;
+    try {
+        await microphone.open({
+            frame: (pcm, level) => {
+                bytes += pcm.byteLength;
+                liveEl.textContent = `${level.toFixed(0)} dB, ${Math.round(bytes / 1000)} kB`;
+            },
+            lost: () => window.toggleLive(),
+        }, current.signal);
+    } catch (e) {
+        console.error(e);
+        if (live === current) {
+            live = null;
+            liveEl.textContent = String(e);
+        }
     }
 }
 
