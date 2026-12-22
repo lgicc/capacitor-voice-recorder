@@ -24,6 +24,14 @@ npx cap sync
 
 ## Configuration
 
+### On Android
+
+Android 7 or newer. With Capacitor 6 and 7 set this in `android/variables.gradle`:
+
+```gradle
+minSdkVersion = 24
+```
+
 ### On iOS
 
 You need to add this to your `Info.plist`:
@@ -80,22 +88,23 @@ Request audio recording permission from the user.
 
 ```typescript
 (async () => {
-  const { status } = await CapacitorVoiceRecorder.requestPermission();
-  console.log(status);
+  const { isGranted } = await CapacitorVoiceRecorder.requestPermission();
+  console.log(isGranted);
 })();
 ```
 
-***💡hint:*** On iOS it opens a Alert to ask if there is no permission granted.  
+***💡hint:*** On Android and iOS it opens a Alert to ask if there is no permission granted.  
 If your hyped to deactivate it you can pass `{showQuickLink: false}` as param.
 
 | Return Value                     | Description                                            |
 |----------------------------------|--------------------------------------------------------|
-| `{ status: 'GRANTED' }`          | Permission granted.                                    |
-| `{ status: 'NOT_GRANTED' }`      | Permission denied.                                     |
+| `{ isGranted: true }`            | Permission granted.                                    |
+| `{ isGranted: false }`           | Permission denied (Android).                           |
 
 | Error Code             | Description                                            |
 |------------------------|--------------------------------------------------------|
-| `DEVICE_NOT_SUPPORTED` | The device/browser does have the permission to record. |
+| `DEVICE_NOT_SUPPORTED`          | The device/browser is not supported to record. |
+| `MISSING_MICROPHONE_PERMISSION` | Permission denied (iOS and web).               |
 
 ### startRecording
 
@@ -208,7 +217,8 @@ Promise resolves
 
 | Error Code          | Description                                          |
 |---------------------|------------------------------------------------------|
-| `MICROPHONE_IN_USE` | No recording in progress.                            |
+| `MICROPHONE_IN_USE` | The recording is not paused.                         |
+| `NOT_RECORDING`     | No recording in progress.                            |
 | `UNKNOWN_ERROR`     | Unknown error occurred while fetching the recording. |
 
 #### getCurrentStatus
@@ -217,7 +227,7 @@ Retrieves the current status of the recorder.
 
 ```typescript
 (async () => {
-  const { status } = await CapacitorVoiceRecorder.resumeRecording();
+  const { status } = await CapacitorVoiceRecorder.getCurrentStatus();
   console.log(status);
 })();
 ```
@@ -248,11 +258,9 @@ The plugin will return the recording in `audio/wav` format.
 As this plugin focuses on the recording aspect, it does not provide any conversion between formats.
 
 ## Compatibility
-6.* should work with Capacitor 7 aswell.
-
 | Plugin Version | Capacitor Version | Branch |
 |----------------|-------------------|--------|
-| 6.*            | 6+                | main   |
+| 6.*            | 6, 7, 8, 9        | main   |
 
 ## License
 
