@@ -1,6 +1,6 @@
 {
   "name": "@lgicc/capacitor-voice-recorder",
-  "version": "7.0.0",
+  "version": "7.0.1",
   "description": "Enables Cross-Platform Voice Recording with capacitor and the capability of receiving frequency data to show cool graphs.",
   "main": "dist/plugin.cjs.js",
   "module": "dist/esm/index.js",
