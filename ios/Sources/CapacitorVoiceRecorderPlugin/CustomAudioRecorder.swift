@@ -14,9 +14,9 @@ class CustomAudioRecorder {
     private let analyzer: FrequencyAnalyzer
     private let processingQueue = DispatchQueue(label: "audio.processing.queue")
     
-    private var callback: (String) -> Void
+    private var callback: (String, Double) -> Void
     
-    init(callback: @escaping (String) -> Void = { _ in }) {
+    init(callback: @escaping (String, Double) -> Void = { _, _ in }) {
         self.callback = callback
         self.analyzer = FrequencyAnalyzer(fftSize)
     }
@@ -58,7 +58,7 @@ class CustomAudioRecorder {
             // Process frequencies
             let magnitudes = self.analyzer.process(buffer: buffer)
             let base64 = Data(magnitudes).base64EncodedString()
-            self.callback(base64)
+            self.callback(base64, FrequencyAnalyzer.level(of: buffer))
         }
         
         engine.prepare()

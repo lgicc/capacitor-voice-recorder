@@ -3,8 +3,18 @@ import type { IMediaRecorder} from 'extendable-media-recorder';
 import {deregister, MediaRecorder, register} from 'extendable-media-recorder';
 import {connect, disconnect} from 'extendable-media-recorder-wav-encoder';
 
-import type { CanRecordStatus, CapacitorVoiceRecorderPlugin, RecordingData, RecordStatus } from './definitions';
+import type {
+  CanRecordStatus,
+  CapacitorVoiceRecorderPlugin,
+  FrequencyData,
+  RecordingData,
+  RecordStatus,
+} from './definitions';
 import { RecordingError } from './definitions';
+import { toDecibels } from './level';
+import { closeMicrophone, isMicrophoneAllowed, openMicrophone } from './microphone';
+
+const INTERVAL_MS = 100;
 
 export class CapacitorVoiceRecorderWeb extends WebPlugin implements CapacitorVoiceRecorderPlugin {
   private _mediaRecorder?: IMediaRecorder;
@@ -24,13 +34,7 @@ export class CapacitorVoiceRecorderWeb extends WebPlugin implements CapacitorVoi
       return Promise.reject(RecordingError.DEVICE_NOT_SUPPORTED);
     }
 
-    try {
-      const { state } = await navigator.permissions.query({ name: 'microphone' as any });
-      return { status: state === 'granted' ? 'GRANTED' : 'NOT_GRANTED' };
-    } catch {
-      // Some browsers know no permission of this name, only asking for the microphone tells
-      return { status: 'NOT_GRANTED' };
-    }
+    return { status: (await isMicrophoneAllowed()) ? 'GRANTED' : 'NOT_GRANTED' };
   }
 
   public async requestPermission(): Promise<{ isGranted: boolean }> {
@@ -44,8 +48,7 @@ export class CapacitorVoiceRecorderWeb extends WebPlugin implements CapacitorVoi
       return { isGranted: true };
     }
 
-    const stream = await this._openMicrophone();
-    stream.getTracks().forEach((track) => track.stop());
+    closeMicrophone(await openMicrophone(true));
     return { isGranted: true };
   }
 
@@ -59,7 +62,7 @@ export class CapacitorVoiceRecorderWeb extends WebPlugin implements CapacitorVoi
     }
 
     // Asks for the permission as the other platforms do; Safari reports it as not granted until then
-    this._mediaStream = await this._openMicrophone();
+    this._mediaStream = await openMicrophone(true);
     this._encoder = await connect();
     await register(this._encoder);
 
@@ -71,21 +74,19 @@ export class CapacitorVoiceRecorderWeb extends WebPlugin implements CapacitorVoi
     const audioContext = new AudioContext();
     this._audioContext = audioContext;
     const analyser = audioContext.createAnalyser();
+    // Must match FrequencyAnalyser.java and FrequencyAnalyser.swift
     analyser.fftSize = 8192;
     analyser.minDecibels = -90;
     analyser.maxDecibels = -10;
     analyser.smoothingTimeConstant = 0;
 
-    const dataArray = new Uint8Array(analyser.fftSize);
     const source = audioContext.createMediaStreamSource(this._mediaStream);
     source.connect(analyser);
 
     this._mediaRecorder.ondataavailable = async (event: any) => {
       this._chunks.push(event.data);
 
-      analyser.getByteFrequencyData(dataArray);
-      const frequencies = btoa(String.fromCharCode.apply(null, Array.from(dataArray).splice(0, analyser.fftSize)));
-      this.notifyListeners('frequencyData', { base64: frequencies });
+      this.notifyListeners('frequencyData', this._analyse(analyser));
     };
 
     this._mediaRecorder.onerror = () => {
@@ -103,7 +104,7 @@ export class CapacitorVoiceRecorderWeb extends WebPlugin implements CapacitorVoi
       return Promise.reject(RecordingError.UNKNOWN_ERROR);
     };
 
-    this._mediaRecorder.start(100);
+    this._mediaRecorder.start(INTERVAL_MS);
   }
 
   public async stopRecording(): Promise<RecordingData> {
@@ -178,19 +179,19 @@ export class CapacitorVoiceRecorderWeb extends WebPlugin implements CapacitorVoi
     }
   }
 
-  private async _openMicrophone(): Promise<MediaStream> {
-    try {
-      return await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch (error) {
-      switch ((error as DOMException).name) {
-        case 'NotFoundError':
-          throw RecordingError.DEVICE_NOT_SUPPORTED;
-        case 'NotReadableError':
-          throw RecordingError.MICROPHONE_IN_USE;
-        default:
-          throw RecordingError.MISSING_MICROPHONE_PERMISSION;
-      }
-    }
+  private _analyse(analyser: AnalyserNode): FrequencyData {
+    const frequencies = new Uint8Array(analyser.frequencyBinCount);
+    analyser.getByteFrequencyData(frequencies);
+
+    const samples = new Float32Array(analyser.fftSize);
+    analyser.getFloatTimeDomainData(samples);
+    const latest = samples.slice(-Math.round((analyser.context.sampleRate * INTERVAL_MS) / 1000));
+    const power = latest.reduce((sum, sample) => sum + sample * sample, 0) / latest.length;
+
+    return {
+      base64: btoa(String.fromCharCode.apply(null, Array.from(frequencies))),
+      level: toDecibels(power),
+    };
   }
 
   private _prepareInstanceForNextOperation(): void {
@@ -201,7 +202,7 @@ export class CapacitorVoiceRecorderWeb extends WebPlugin implements CapacitorVoi
     if (this._mediaRecorder != null && this._mediaRecorder.state !== 'inactive') {
       try {
         this._mediaRecorder.stop();
-        this._mediaStream!.getTracks().forEach((track) => track.stop());
+        closeMicrophone(this._mediaStream!);
       } catch (error) {
         console.warn('While trying to stop a media recorder, an error was thrown', error);
       }

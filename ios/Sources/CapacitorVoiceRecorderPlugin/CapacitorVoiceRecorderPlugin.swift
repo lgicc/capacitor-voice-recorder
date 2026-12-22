@@ -141,10 +141,11 @@ public class CapacitorVoiceRecorder: CAPPlugin, CAPBridgedPlugin {
         }
         
         do {
-            recorder = CustomAudioRecorder{ (base64: String) in
+            recorder = CustomAudioRecorder{ (base64: String, level: Double) in
                 
                 self.notifyListeners("frequencyData", data: [
-                    "base64": base64
+                    "base64": base64,
+                    "level": level
                 ])
             }
             try recorder.startRecording()

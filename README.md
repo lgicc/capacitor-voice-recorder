@@ -59,7 +59,7 @@ You need to add this to your `Info.plist`:
 ## Overview
 
 The `@lgicc/capacitor-voice-recorder` plugin allows you to record audio on Android, iOS, and Web platforms.
-With the addition of recieving a `frequencyData` stream to show a visual graph of the audio.
+With the addition of recieving a `frequencyData` stream with the loudness and the frequencies to show a visual graph of the audio.
 
 
 ## Functions
@@ -239,18 +239,36 @@ Retrieves the current status of the recorder.
 | `PAUSED`        | Recording is paused.  |
 
 ## How-to draw cool graph
-If you want to draw cool graph you can use the addListener method to get the frequency data.  
-The data should be nearly the same on each platform to draw. Due to platform differences it can differ a bit.  
+If you want to draw cool graph you can use the addListener method. About ten times a second you get:
+
+| Field    | Description                                                                                                  |
+|----------|--------------------------------------------------------------------------------------------------------------|
+| `level`  | The loudness in dB: `0` is the loudest, `-100` silence. A voice is mostly between `-50` and `-15`.             |
+| `base64` | 4096 bytes: the strength of the frequencies from 0 Hz to half the sample rate, `0` (-90 dB) to `255` (-10 dB). |
+
+Both are computed the same way on each platform, only the microphones differ. For bars that follow the voice `level` is all you need.  
 As how to draw is not the scope of this project, but your anyway want to know how to draw cool graphs, feel free to contact me.
 ```typescript
 (async () => {
-  CapacitorVoiceRecorder.addListener('frequencyData', ({base64}) => {
+  CapacitorVoiceRecorder.addListener('frequencyData', ({level, base64}) => {
+    // 0 to 1, move your bar smoothly towards it
+    const height = Math.min(1, Math.max(0, (level + 50) / 35));
     const frequencyData = new Uint8Array(atob(base64).split('').map(c => c.charCodeAt(0)));
     // frequencyData is a array of numbers between 0 and 255
     console.log(frequencyData);
   });
 })();
 ```
+
+### Coming from version 6
+The values in `base64` are now the same on each platform, computed like the `AnalyserNode` of browsers.
+Everything else works as before.
+
+| Platform | Before                                                                 |
+|----------|------------------------------------------------------------------------|
+| Android  | 2048 bytes, the loudest frequency was always `255`                     |
+| iOS      | another scale, the lowest 128 frequencies were always `0`              |
+| Web      | 8192 bytes, the second half was always `0`, so averages are now double |
 
 ## Format and MIME-type
 

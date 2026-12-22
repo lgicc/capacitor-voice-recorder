@@ -8,6 +8,13 @@ export type RecordingData = {
   size: number;
 }
 
+export type FrequencyData = {
+  /** 4096 bytes: the strength of the frequencies from 0 Hz to half the sample rate, 0 (-90 dB) to 255 (-10 dB) each */
+  base64: string;
+  /** The loudness (RMS) of about the last 100 ms in dB: 0 is the loudest, -100 silence */
+  level: number;
+}
+
 export enum RecordingError {
   NOT_RECORDING = 'NOT_RECORDING',
   DEVICE_NOT_SUPPORTED = 'DEVICE_NOT_SUPPORTED',
@@ -30,6 +37,6 @@ export interface CapacitorVoiceRecorderPlugin {
     status: RecordStatus;
   }>;
 
-  addListener(eventName: 'frequencyData', listenerFunc: (data: {base64: string}) => void): Promise<PluginListenerHandle>;
+  addListener(eventName: 'frequencyData', listenerFunc: (data: FrequencyData) => void): Promise<PluginListenerHandle>;
   removeAllListeners(): Promise<void>;
 }

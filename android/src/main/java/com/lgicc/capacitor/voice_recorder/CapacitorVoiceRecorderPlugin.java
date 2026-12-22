@@ -34,7 +34,6 @@ public class CapacitorVoiceRecorderPlugin extends Plugin {
     static final String RECORD_AUDIO_ALIAS = "voice recording";
 
     private final CustomAudioRecorder recorder = new CustomAudioRecorder();
-    private final FrequencyAnalyser analyser = new FrequencyAnalyser();
 
     @PermissionCallback
     private void recordAudioPermissionCallback(PluginCall call) {
@@ -138,14 +137,11 @@ public class CapacitorVoiceRecorderPlugin extends Plugin {
         try {
             Log.d("VoiceRecorder", "Starting recording");
 
+            FrequencyAnalyser analyser = new FrequencyAnalyser();
             recorder.startRecording((buffer) -> {
-
-                //Log.d("VoiceRecorder", Arrays.toString(buffer));
-
-                int[] currentFrequencies = analyser.toFrequencies(buffer);
-
                 JSObject obj = new JSObject();
-                obj.put("base64", Base64Encoder.encodeToBase64(currentFrequencies));
+                obj.put("base64", Base64Encoder.encodeToBase64(analyser.toFrequencies(buffer)));
+                obj.put("level", FrequencyAnalyser.toLevel(buffer));
                 notifyListeners("frequencyData", obj);
             });
 
